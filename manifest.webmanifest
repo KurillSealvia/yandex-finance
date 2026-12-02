@@ -11,6 +11,20 @@
   "background_color": "#f2f5fb",
   "theme_color": "#0f1b33",
   "categories": ["finance", "productivity"],
+  "shortcuts": [
+    {
+      "name": "Смены",
+      "short_name": "Смены",
+      "url": "./index.html#shifts",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Заказы",
+      "short_name": "Заказы",
+      "url": "./index.html#orders",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ],
   "icons": [
     {
       "src": "icons/icon-192.png",

@@ -3,6 +3,7 @@
   'use strict';
 
   const STORAGE_KEY = 'yandex-finance-v2';
+  const THEME_KEY = 'yandex-finance-theme';
   const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
   const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
   const SERVICES = ['Яндекс Еда', 'Яндекс Доставка', 'Оба', 'Другое'];
@@ -156,8 +157,16 @@
       },
       shifts: [],
       orders: [],
-      payouts: []
+      payouts: [],
+      timer: null
     };
+  }
+
+  function normalizeTimer(raw) {
+    if (!raw || !raw.startedAt) return null;
+    const ms = Date.parse(raw.startedAt);
+    if (!Number.isFinite(ms)) return null;
+    return { startedAt: new Date(ms).toISOString(), service: raw.service || 'Яндекс Еда' };
   }
 
   function normalizeState(raw) {
@@ -168,7 +177,8 @@
       settings: { ...d.settings, ...(raw.settings || {}) },
       shifts: Array.isArray(raw.shifts) ? raw.shifts : [],
       orders: Array.isArray(raw.orders) ? raw.orders : [],
-      payouts: Array.isArray(raw.payouts) ? raw.payouts : []
+      payouts: Array.isArray(raw.payouts) ? raw.payouts : [],
+      timer: normalizeTimer(raw.timer)
     };
   }
 
@@ -186,7 +196,11 @@
   let charts = {};
   let currentView = 'dashboard';
   let installPrompt = null;
-  const shiftFilter = { month: 'all', service: 'all', query: '' };
+  let tickHandle = null;
+  const shiftFilter = { year: 'all', month: 'all', service: 'all', query: '' };
+  const orderFilter = { year: 'all', month: 'all', service: 'all', query: '' };
+  shiftFilter.year = String(state.settings.year || currentYear());
+  orderFilter.year = shiftFilter.year;
 
   function saveState() {
     try {
@@ -211,14 +225,174 @@
     charts = {};
   }
 
+  function cssVar(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
+  /* ---------------- тема ---------------- */
+
+  function themePref() {
+    try { return localStorage.getItem(THEME_KEY) || 'auto'; } catch (e) { return 'auto'; }
+  }
+  function isDarkTheme() {
+    const p = themePref();
+    return p === 'dark' || (p === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  }
+  function applyTheme() {
+    const dark = isDarkTheme();
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = dark ? '#0b1220' : '#0f1b33';
+  }
+  function setThemePref(p) {
+    try { localStorage.setItem(THEME_KEY, p); } catch (e) {}
+    applyTheme();
+    render();
+  }
+
+  /* ---------------- таймер смены ---------------- */
+
+  const BASE_TITLE = 'Финансы подработки — смены и выплаты';
+
+  function fmtDuration(ms) {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    return `${pad2(h)}:${pad2(m)}:${pad2(s)}`;
+  }
+  function dateToISO(d) {
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+  function dateToHM(d) {
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  }
+  function timerElapsed() {
+    return state.timer ? Date.now() - Date.parse(state.timer.startedAt) : 0;
+  }
+
+  function tickTimer() {
+    if (!state.timer) return;
+    const text = fmtDuration(timerElapsed());
+    const clock = document.getElementById('timer-clock');
+    if (clock) clock.textContent = text;
+    const top = document.getElementById('top-timer');
+    if (top) top.textContent = text;
+    document.title = `${text} · Смена идёт`;
+  }
+  function startTick() {
+    stopTick();
+    if (!state.timer) {
+      document.title = BASE_TITLE;
+      return;
+    }
+    tickTimer();
+    tickHandle = setInterval(tickTimer, 1000);
+  }
+  function stopTick() {
+    if (tickHandle) clearInterval(tickHandle);
+    tickHandle = null;
+  }
+
+  function timerHTML() {
+    const t = state.timer;
+    if (!t) {
+      return `<section class="card timer-card" id="timer-card">
+        <div class="timer-main">
+          <div class="timer-top"><span class="timer-label">Таймер смены</span></div>
+          <div class="timer-sub">Нажмите «Старт» в начале смены — при остановке форма заполнится сама</div>
+        </div>
+        <div class="timer-actions">
+          <button class="btn btn-gold btn-sm" type="button" data-timer-start>▶ Старт</button>
+        </div>
+      </section>`;
+    }
+    const started = new Date(t.startedAt);
+    return `<section class="card timer-card running" id="timer-card">
+      <div class="timer-main">
+        <div class="timer-top"><span class="timer-dot"></span><span class="timer-label">Смена идёт</span></div>
+        <div class="timer-clock" id="timer-clock">${fmtDuration(timerElapsed())}</div>
+        <div class="timer-sub">${esc(t.service)} · начало в ${dateToHM(started)}</div>
+      </div>
+      <div class="timer-actions">
+        <button class="btn btn-primary btn-sm" type="button" data-timer-stop>Стоп</button>
+        <button class="icon-btn small danger" type="button" data-timer-cancel title="Отменить таймер">✕</button>
+      </div>
+    </section>`;
+  }
+
+  function openTimerStart() {
+    const last = state.shifts.slice().sort(sortShiftsDesc)[0];
+    const services = Array.from(new Set([...SERVICES, ...state.shifts.map((s) => s.service).filter(Boolean)]));
+    const now = new Date();
+    const root = openModal(`
+      <form id="timer-form" class="form">
+        <div class="modal-header"><h2>Начать смену</h2><button class="modal-close" type="button" data-close>×</button></div>
+        <div class="modal-body">
+          <p class="muted" style="margin:0 0 12px;line-height:1.5">Таймер запомнит время и будет идти, даже если закрыть приложение.</p>
+          <div class="form-grid">
+            <label class="field"><span>Сервис</span><select class="select" name="service">${services.map((s) => `<option ${s === (last?.service || 'Яндекс Еда') ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>
+            <label class="field"><span>Время начала</span><input class="input" name="start" type="time" value="${dateToHM(now)}"></label>
+          </div>
+        </div>
+        <div class="modal-footer"><div class="spacer"></div><button class="btn btn-ghost" type="button" data-close>Отмена</button><button class="btn btn-gold" type="submit">▶ Старт</button></div>
+      </form>`, {});
+    root.querySelector('#timer-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const service = fd.get('service') || 'Яндекс Еда';
+      const hm = String(fd.get('start') || '').match(/^(\d{1,2}):(\d{2})/);
+      const now2 = new Date();
+      const started = new Date(now2.getFullYear(), now2.getMonth(), now2.getDate(), hm ? Number(hm[1]) : now2.getHours(), hm ? Number(hm[2]) : now2.getMinutes(), 0, 0);
+      if (started.getTime() > now2.getTime() + 60000) started.setDate(started.getDate() - 1);
+      state.timer = { startedAt: started.toISOString(), service };
+      saveState();
+      closeModal();
+      render();
+      toast('Таймер запущен');
+    });
+  }
+
+  function stopTimer() {
+    if (!state.timer) return;
+    const started = new Date(state.timer.startedAt);
+    const ended = new Date();
+    const service = state.timer.service;
+    state.timer = null;
+    saveState();
+    render();
+    openShiftModal(null, {
+      date: dateToISO(started),
+      service,
+      start: dateToHM(started),
+      end: dateToHM(ended)
+    });
+    toast('Таймер остановлен — проверьте данные');
+  }
+
+  async function cancelTimer() {
+    const ok = await confirmDialog({
+      title: 'Отменить таймер?',
+      message: 'Время смены не сохранится. Смену можно добавить вручную.',
+      confirmText: 'Отменить таймер',
+      danger: true
+    });
+    if (!ok) return;
+    state.timer = null;
+    saveState();
+    render();
+    toast('Таймер отменён');
+  }
+
   /* ---------------- router ---------------- */
 
   function render() {
     const hash = (location.hash || '#dashboard').replace('#', '');
-    const view = ['dashboard', 'shifts', 'payouts', 'settings'].includes(hash) ? hash : 'dashboard';
+    const view = ['dashboard', 'shifts', 'orders', 'payouts', 'settings'].includes(hash) ? hash : 'dashboard';
     currentView = view;
     $$('.navbtn').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
     destroyCharts();
+    stopTick();
     const root = document.getElementById('view');
     if (view === 'dashboard') {
       root.innerHTML = dashboardHTML();
@@ -226,6 +400,9 @@
     } else if (view === 'shifts') {
       root.innerHTML = shiftsHTML();
       afterShifts();
+    } else if (view === 'orders') {
+      root.innerHTML = ordersHTML();
+      afterOrders();
     } else if (view === 'payouts') {
       root.innerHTML = payoutsHTML();
       afterPayouts();
@@ -233,7 +410,20 @@
       root.innerHTML = settingsHTML();
       afterSettings();
     }
+    renderTopBar();
+    startTick();
     window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
+  function renderTopBar() {
+    const el = document.getElementById('top-actions');
+    if (!el) return;
+    el.innerHTML = state.timer
+      ? `<button class="timer-pill" type="button" data-timer-go title="Смена идёт">
+           <span class="timer-dot"></span><span id="top-timer">00:00:00</span>
+         </button>`
+      : '';
+    el.querySelector('[data-timer-go]')?.addEventListener('click', () => { location.hash = '#dashboard'; });
   }
 
   /* ---------------- dashboard ---------------- */
@@ -373,6 +563,7 @@
           <button class="btn btn-ghost" style="color:#fff;border-color:rgba(255,255,255,.25);background:rgba(255,255,255,.08)" data-go="payouts">Выплаты</button>
         </div>
       </section>
+      ${timerHTML()}
       ${kpis}
       ${goals}
       ${empty}
@@ -407,6 +598,9 @@
     $$('[data-import]').forEach((b) => b.addEventListener('click', () => pickFile('.xlsx,.xls', importExcel)));
     $$('[data-go]').forEach((b) => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
     $$('[data-edit]').forEach((el) => el.addEventListener('click', () => openShiftModal(el.dataset.edit)));
+    $$('[data-timer-start]').forEach((b) => b.addEventListener('click', openTimerStart));
+    $$('[data-timer-stop]').forEach((b) => b.addEventListener('click', stopTimer));
+    $$('[data-timer-cancel]').forEach((b) => b.addEventListener('click', cancelTimer));
 
     const year = String(state.settings.year || currentYear());
     const all = state.shifts.filter((s) => String(s.date).startsWith(year));
@@ -415,7 +609,7 @@
 
     if (window.Chart) {
       Chart.defaults.font.family = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
-      Chart.defaults.color = '#6b7a99';
+      Chart.defaults.color = cssVar('--muted') || '#6b7a99';
 
       const netCtx = document.getElementById('chart-net');
       if (netCtx) {
@@ -439,7 +633,7 @@
             },
             scales: {
               x: { grid: { display: false }, ticks: { font: { size: 10 } } },
-              y: { beginAtZero: true, grid: { color: '#eef2f8' }, ticks: { font: { size: 10 }, callback: (v) => (v >= 1000 ? Math.round(v / 1000) + ' тыс.' : v) } }
+              y: { beginAtZero: true, grid: { color: cssVar('--chart-grid') || '#eef2f8' }, ticks: { font: { size: 10 }, callback: (v) => (v >= 1000 ? Math.round(v / 1000) + ' тыс.' : v) } }
             }
           }
         });
@@ -467,7 +661,7 @@
             },
             scales: {
               x: { grid: { display: false }, ticks: { font: { size: 10 } } },
-              y: { beginAtZero: true, grid: { color: '#eef2f8' }, ticks: { font: { size: 10 }, callback: (v) => (v >= 1000 ? Math.round(v / 1000) + ' тыс.' : v) } }
+              y: { beginAtZero: true, grid: { color: cssVar('--chart-grid') || '#eef2f8' }, ticks: { font: { size: 10 }, callback: (v) => (v >= 1000 ? Math.round(v / 1000) + ' тыс.' : v) } }
             }
           }
         });
@@ -490,16 +684,24 @@
   }
 
   function ordersForShift(s) {
+    const byId = state.orders.filter((o) => o.shiftId && o.shiftId === s.id);
+    if (byId.length) return byId;
     return state.orders.filter((o) => {
+      if (o.shiftId) return false;
       if (o.shiftNumber != null && s.importNumber != null) return String(o.shiftNumber) === String(s.importNumber);
       return o.date === s.date && o.service === s.service;
     });
   }
 
+  function orderTotal(o) {
+    const base = num(o.amount);
+    return round2(base + base * num(o.surchargePct) / 100 + num(o.tips));
+  }
+
   function orderInfo(s) {
     const orders = ordersForShift(s);
     if (!orders.length) return null;
-    const sum = round2(orders.reduce((a, o) => a + num(o.total != null ? o.total : o.amount), 0));
+    const sum = round2(orders.reduce((a, o) => a + (o.total != null ? num(o.total) : orderTotal(o)), 0));
     const diff = round2(num(s.remuneration) - sum);
     return { sum, diff, count: orders.length };
   }
@@ -531,17 +733,30 @@
     </article>`;
   }
 
+  function shiftYears() {
+    const set = new Set(state.shifts.map((s) => String(s.date).slice(0, 4)).filter(Boolean));
+    set.add(String(state.settings.year || currentYear()));
+    set.add(String(currentYear()));
+    return Array.from(set).sort((a, b) => Number(b) - Number(a));
+  }
+
   function shiftsHTML() {
-    const months = Array.from(new Set(state.shifts.map((s) => monthKey(s.date)).filter(Boolean))).sort().reverse();
+    const years = shiftYears();
+    const scope = state.shifts.filter((s) => shiftFilter.year === 'all' || String(s.date).startsWith(shiftFilter.year));
+    const months = Array.from(new Set(scope.map((s) => monthKey(s.date)).filter(Boolean))).sort().reverse();
     const services = Array.from(new Set(state.shifts.map((s) => s.service).filter(Boolean))).sort();
     return `
       <div class="section-head" style="margin-top:0"><div><div class="section-title">Смены</div><div class="section-sub">одна строка = одна смена или слот</div></div><button class="btn btn-primary btn-sm" id="add-shift">＋ Смена</button></div>
       <div class="filter-bar">
+        <select id="filter-year" class="select" aria-label="Год">
+          <option value="all">Все годы</option>
+          ${years.map((y) => `<option value="${y}" ${shiftFilter.year === y ? 'selected' : ''}>${y}</option>`).join('')}
+        </select>
         <select id="filter-month" class="select" aria-label="Месяц">
           <option value="all">Все месяцы</option>
           ${months.map((m) => `<option value="${m}" ${shiftFilter.month === m ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}
         </select>
-        <select id="filter-service" class="select" aria-label="Сервис">
+        <select id="filter-service" class="select wide" aria-label="Сервис">
           <option value="all">Все сервисы</option>
           ${services.map((s) => `<option value="${esc(s)}" ${shiftFilter.service === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
         </select>
@@ -556,6 +771,7 @@
   function filteredShifts() {
     const q = shiftFilter.query.trim().toLowerCase();
     return state.shifts.filter((s) => {
+      if (shiftFilter.year !== 'all' && !String(s.date).startsWith(shiftFilter.year)) return false;
       if (shiftFilter.month !== 'all' && !String(s.date).startsWith(shiftFilter.month)) return false;
       if (shiftFilter.service !== 'all' && s.service !== shiftFilter.service) return false;
       if (q) {
@@ -589,9 +805,15 @@
   function afterShifts() {
     document.getElementById('add-shift')?.addEventListener('click', () => openShiftModal());
     document.getElementById('fab-shift')?.addEventListener('click', () => openShiftModal());
+    const year = document.getElementById('filter-year');
     const month = document.getElementById('filter-month');
     const service = document.getElementById('filter-service');
     const q = document.getElementById('filter-q');
+    year?.addEventListener('change', () => {
+      shiftFilter.year = year.value;
+      shiftFilter.month = 'all';
+      render();
+    });
     month?.addEventListener('change', () => { shiftFilter.month = month.value; renderShiftsList(); });
     service?.addEventListener('change', () => { shiftFilter.service = service.value; renderShiftsList(); });
     q?.addEventListener('input', () => { shiftFilter.query = q.value; renderShiftsList(); });
@@ -626,10 +848,254 @@
     });
     if (!ok) return;
     state.shifts = state.shifts.filter((x) => x.id !== id);
+    state.orders = state.orders.map((o) => (o.shiftId === id ? { ...o, shiftId: null, shiftNumber: null } : o));
     saveState();
     closeModal();
     render();
     toast('Смена удалена');
+  }
+
+  /* ---------------- orders ---------------- */
+
+  function orderYears() {
+    const set = new Set(state.orders.map((o) => String(o.date).slice(0, 4)).filter(Boolean));
+    state.shifts.forEach((s) => set.add(String(s.date).slice(0, 4)));
+    set.add(String(currentYear()));
+    return Array.from(set).sort((a, b) => Number(b) - Number(a));
+  }
+
+  function orderShiftLabel(o) {
+    if (o.shiftId) {
+      const s = state.shifts.find((x) => x.id === o.shiftId);
+      if (s) return `смена ${fmtDateShort(s.date)}`;
+    }
+    if (o.shiftNumber != null) return `смена №${o.shiftNumber}`;
+    return '';
+  }
+
+  function ordersHTML() {
+    const years = orderYears();
+    const scope = state.orders.filter((o) => orderFilter.year === 'all' || String(o.date).startsWith(orderFilter.year));
+    const months = Array.from(new Set(scope.map((o) => monthKey(o.date)).filter(Boolean))).sort().reverse();
+    const services = Array.from(new Set(state.orders.map((o) => o.service).filter(Boolean))).sort();
+    return `
+      <div class="section-head" style="margin-top:0"><div><div class="section-title">Заказы</div><div class="section-sub">детализация для сверки с выплатами</div></div><button class="btn btn-primary btn-sm" id="add-order">＋ Заказ</button></div>
+      <div class="filter-bar">
+        <select id="order-year" class="select" aria-label="Год">
+          <option value="all">Все годы</option>
+          ${years.map((y) => `<option value="${y}" ${orderFilter.year === y ? 'selected' : ''}>${y}</option>`).join('')}
+        </select>
+        <select id="order-month" class="select" aria-label="Месяц">
+          <option value="all">Все месяцы</option>
+          ${months.map((m) => `<option value="${m}" ${orderFilter.month === m ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}
+        </select>
+        <select id="order-service" class="select wide" aria-label="Сервис">
+          <option value="all">Все сервисы</option>
+          ${services.map((s) => `<option value="${esc(s)}" ${orderFilter.service === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+        </select>
+        <input id="order-q" class="input search" type="search" placeholder="Поиск по заведению, заметке…" value="${esc(orderFilter.query)}">
+      </div>
+      <div id="orders-summary"></div>
+      <div class="card" id="orders-list" style="padding:4px 14px;margin-top:12px"></div>
+      <button class="fab" id="fab-order" type="button">＋ Заказ</button>
+      <div class="fab-spacer"></div>`;
+  }
+
+  function filteredOrders() {
+    const q = orderFilter.query.trim().toLowerCase();
+    return state.orders.filter((o) => {
+      if (orderFilter.year !== 'all' && !String(o.date).startsWith(orderFilter.year)) return false;
+      if (orderFilter.month !== 'all' && !String(o.date).startsWith(orderFilter.month)) return false;
+      if (orderFilter.service !== 'all' && o.service !== orderFilter.service) return false;
+      if (q) {
+        const hay = [o.place, o.note, o.service, o.date].join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    }).sort((a, b) => {
+      const d = String(b.date).localeCompare(String(a.date));
+      return d !== 0 ? d : String(b.time || '').localeCompare(String(a.time || ''));
+    });
+  }
+
+  function orderRowHTML(o) {
+    const total = o.total != null ? num(o.total) : orderTotal(o);
+    const sub = o.service || 'Заказ';
+    const shift = orderShiftLabel(o);
+    return `<div class="order-row" data-edit-order="${esc(o.id)}">
+      <div>
+        <div class="order-title">${fmtDateShort(o.date)}${o.time ? ' · ' + esc(hm(o.time)) : ''}${o.place ? ' · ' + esc(o.place) : ''}</div>
+        <div class="order-sub">${esc(sub || 'Заказ')}${shift ? ' · ' + esc(shift) : ''}${o.km ? ' · ' + fmtNum(o.km, 1) + ' км' : ''}</div>
+      </div>
+      <div class="order-amt">${fmtMoney(total, 2)}<small>${o.tips ? 'чаевые ' + fmtMoney(o.tips) : fmtMoney(o.amount, 2)}</small></div>
+    </div>`;
+  }
+
+  function renderOrdersList() {
+    const list = document.getElementById('orders-list');
+    const summary = document.getElementById('orders-summary');
+    if (!list || !summary) return;
+    const arr = filteredOrders();
+    const sum = round2(arr.reduce((a, o) => a + (o.total != null ? num(o.total) : orderTotal(o)), 0));
+    const tips = round2(arr.reduce((a, o) => a + num(o.tips), 0));
+    const km = round2(arr.reduce((a, o) => a + num(o.km), 0));
+    const avg = arr.length ? sum / arr.length : 0;
+    summary.innerHTML = `<div class="summary-strip card">
+      <div class="summary-item"><b>${arr.length}</b><span>заказов</span></div>
+      <div class="summary-item"><b>${fmtMoney(sum)}</b><span>сумма</span></div>
+      <div class="summary-item"><b>${fmtMoney(avg)}</b><span>средний</span></div>
+      <div class="summary-item"><b>${fmtNum(km, 1)}</b><span>км</span></div>
+    </div>`;
+    if (!arr.length) {
+      list.innerHTML = `<div class="empty"><div class="emoji">🧾</div><h3>Пока нет заказов</h3><p>Добавляйте заказы, чтобы видеть расхождение между суммой заказов и вознаграждением из смены.</p><button class="btn btn-primary" data-add-order>Добавить заказ</button></div>`;
+      list.querySelector('[data-add-order]')?.addEventListener('click', () => openOrderModal());
+      return;
+    }
+    list.innerHTML = arr.map(orderRowHTML).join('');
+  }
+
+  function afterOrders() {
+    document.getElementById('add-order')?.addEventListener('click', () => openOrderModal());
+    document.getElementById('fab-order')?.addEventListener('click', () => openOrderModal());
+    const year = document.getElementById('order-year');
+    const month = document.getElementById('order-month');
+    const service = document.getElementById('order-service');
+    const q = document.getElementById('order-q');
+    year?.addEventListener('change', () => { orderFilter.year = year.value; orderFilter.month = 'all'; render(); });
+    month?.addEventListener('change', () => { orderFilter.month = month.value; renderOrdersList(); });
+    service?.addEventListener('change', () => { orderFilter.service = service.value; renderOrdersList(); });
+    q?.addEventListener('input', () => { orderFilter.query = q.value; renderOrdersList(); });
+    renderOrdersList();
+    document.getElementById('orders-list')?.addEventListener('click', (e) => {
+      const row = e.target.closest('[data-edit-order]');
+      if (row) openOrderModal(row.dataset.editOrder);
+    });
+  }
+
+  function openOrderModal(id) {
+    const order = id ? state.orders.find((o) => o.id === id) : null;
+    const shifts = state.shifts.slice().sort(sortShiftsDesc);
+    const linkedShift = order
+      ? (order.shiftId
+        ? shifts.find((s) => s.id === order.shiftId)
+        : (order.shiftNumber != null ? shifts.find((s) => String(s.importNumber) === String(order.shiftNumber)) : null))
+      : shifts[0];
+    const last = shifts[0];
+    const d = order || {
+      date: last?.date || todayISO(),
+      shiftId: last?.id || '',
+      time: '',
+      service: last?.service || 'Яндекс Еда',
+      place: '',
+      amount: 0,
+      surchargePct: 0,
+      tips: 0,
+      km: 0,
+      note: ''
+    };
+    const services = Array.from(new Set([...SERVICES, ...state.shifts.map((s) => s.service).filter(Boolean)]));
+    const root = openModal(`
+      <form id="order-form" class="form">
+        <div class="modal-header"><h2>${order ? 'Заказ' : 'Новый заказ'}</h2><button class="modal-close" type="button" data-close>×</button></div>
+        <div class="modal-body">
+          <div class="form-grid">
+            <label class="field"><span>Дата</span><input class="input" name="date" type="date" required value="${esc(d.date)}"></label>
+            <label class="field"><span>Смена</span><select class="select" name="shiftId"><option value="">Без смены</option>${shifts.map((s) => `<option value="${esc(s.id)}" ${linkedShift && linkedShift.id === s.id ? 'selected' : ''}>${fmtDate(s.date)} · ${esc(s.service)}${s.importNumber != null ? ' · №' + s.importNumber : ''}</option>`).join('')}</select></label>
+            <label class="field"><span>Время</span><input class="input" name="time" type="time" value="${esc(hm(d.time))}"></label>
+            <label class="field"><span>Сервис</span><select class="select" name="service">${services.map((s) => `<option ${s === d.service ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>
+            <label class="field full"><span>Заведение / адрес</span><input class="input" name="place" type="text" value="${esc(d.place || '')}" placeholder="например, Пятёрочка, ул. Ленина 5"></label>
+            <label class="field"><span>Сумма заказа, ₽</span><input class="input" name="amount" type="number" inputmode="decimal" step="0.01" min="0" required value="${num(d.amount)}"></label>
+            <label class="field"><span>Доплата, %</span><input class="input" name="surchargePct" type="number" inputmode="decimal" step="0.1" min="0" value="${num(d.surchargePct)}"></label>
+            <label class="field"><span>Чаевые, ₽</span><input class="input" name="tips" type="number" inputmode="decimal" step="0.01" min="0" value="${num(d.tips)}"></label>
+            <label class="field"><span>Км</span><input class="input" name="km" type="number" inputmode="decimal" step="0.1" min="0" value="${num(d.km)}"></label>
+            <label class="field full"><span>Заметка</span><input class="input" name="note" type="text" value="${esc(d.note || '')}" placeholder="необязательно"></label>
+          </div>
+          <div class="form-summary" id="order-summary"></div>
+        </div>
+        <div class="modal-footer">
+          ${order ? '<button class="btn btn-danger-ghost" type="button" id="delete-order">Удалить</button>' : ''}
+          <div class="spacer"></div>
+          <button class="btn btn-ghost" type="button" data-close>Отмена</button>
+          <button class="btn btn-primary" type="submit">Сохранить</button>
+        </div>
+      </form>`, { wide: true });
+
+    const form = root.querySelector('#order-form');
+    const summary = root.querySelector('#order-summary');
+    const read = () => ({
+      date: form.elements.namedItem('date').value,
+      shiftId: form.elements.namedItem('shiftId').value,
+      time: form.elements.namedItem('time').value,
+      service: form.elements.namedItem('service').value,
+      place: clean(form.elements.namedItem('place').value),
+      amount: round2(Math.max(0, num(form.elements.namedItem('amount').value))),
+      surchargePct: Math.max(0, num(form.elements.namedItem('surchargePct').value)),
+      tips: round2(Math.max(0, num(form.elements.namedItem('tips').value))),
+      km: Math.max(0, num(form.elements.namedItem('km').value)),
+      note: clean(form.elements.namedItem('note').value)
+    });
+    const update = () => {
+      const raw = read();
+      const total = orderTotal(raw);
+      summary.innerHTML = `
+        <div class="fs-item main"><span>Итого по заказу</span><b>${fmtMoney(total, 2)}</b></div>
+        <div class="fs-item"><span>Сумма</span><b>${fmtMoney(raw.amount, 2)}</b></div>
+        <div class="fs-item"><span>Доплата</span><b>${fmtMoney(raw.amount * raw.surchargePct / 100, 2)}</b></div>`;
+    };
+    form.addEventListener('input', update);
+    const shiftSelect = form.elements.namedItem('shiftId');
+    shiftSelect?.addEventListener('change', () => {
+      const s = state.shifts.find((x) => x.id === shiftSelect.value);
+      if (!s) return;
+      form.elements.namedItem('date').value = s.date;
+      if (!form.elements.namedItem('service').value || !order) {
+        form.elements.namedItem('service').value = s.service;
+      }
+      update();
+    });
+    update();
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const raw = read();
+      if (!raw.date || raw.amount <= 0) {
+        toast('Укажите дату и сумму заказа', 'error');
+        return;
+      }
+      const shift = state.shifts.find((s) => s.id === raw.shiftId);
+      const o = {
+        id: order?.id || uid(),
+        date: raw.date,
+        shiftId: shift?.id || null,
+        shiftNumber: shift && shift.importNumber != null ? shift.importNumber : null,
+        time: raw.time,
+        service: raw.service || shift?.service || '',
+        place: raw.place,
+        amount: raw.amount,
+        surchargePct: raw.surchargePct,
+        tips: raw.tips,
+        km: raw.km,
+        total: orderTotal(raw),
+        note: raw.note,
+        updatedAt: Date.now()
+      };
+      if (order) state.orders = state.orders.map((x) => (x.id === order.id ? o : x));
+      else state.orders.push(o);
+      saveState();
+      closeModal();
+      render();
+      toast(order ? 'Заказ обновлён' : 'Заказ добавлен');
+    });
+
+    root.querySelector('#delete-order')?.addEventListener('click', async () => {
+      const ok = await confirmDialog({ title: 'Удалить заказ?', message: 'Запись будет удалена.', confirmText: 'Удалить', danger: true });
+      if (!ok) return;
+      state.orders = state.orders.filter((x) => x.id !== order.id);
+      saveState();
+      closeModal();
+      render();
+      toast('Заказ удалён');
+    });
   }
 
   /* ---------------- payouts ---------------- */
@@ -690,6 +1156,16 @@
     return `
       <div class="section-head" style="margin-top:0"><div><div class="section-title">Настройки</div><div class="section-sub">меняете здесь — пересчитывается всё</div></div></div>
 
+      <div class="card settings-group">
+        <h3>Оформление</h3>
+        <p class="desc">Тема приложения. «Системная» подстраивается под настройки телефона.</p>
+        <div class="segmented" id="theme-seg" role="group" aria-label="Тема">
+          <button type="button" data-theme-pref="light" aria-pressed="${themePref() === 'light'}" class="${themePref() === 'light' ? 'active' : ''}">Светлая</button>
+          <button type="button" data-theme-pref="dark" aria-pressed="${themePref() === 'dark'}" class="${themePref() === 'dark' ? 'active' : ''}">Тёмная</button>
+          <button type="button" data-theme-pref="auto" aria-pressed="${themePref() === 'auto'}" class="${themePref() === 'auto' ? 'active' : ''}">Системная</button>
+        </div>
+      </div>
+
       <form id="settings-form">
         <div class="card settings-group">
           <h3>Налог и топливо</h3>
@@ -736,7 +1212,7 @@
           <button class="btn btn-ghost" type="button" id="about-app">ℹ️ О приложении</button>
         </div>
         ${isIOS && !standalone ? `<p class="settings-note mt12">На iPhone: откройте сайт в Safari → «Поделиться» → «На экран Домой».</p>` : ''}
-        <p class="settings-note mt12">Версия 1.0 · офлайн-режим · без сервера</p>
+        <p class="settings-note mt12">Версия 1.1 · офлайн-режим · без сервера</p>
       </div>`;
   }
 
@@ -763,6 +1239,7 @@
     document.getElementById('clear-data')?.addEventListener('click', clearAllData);
     document.getElementById('install-app')?.addEventListener('click', installApp);
     document.getElementById('about-app')?.addEventListener('click', showAbout);
+    $$('[data-theme-pref]').forEach((b) => b.addEventListener('click', () => setThemePref(b.dataset.themePref)));
   }
 
   /* ---------------- modals ---------------- */
@@ -824,7 +1301,7 @@
 
   /* ---------------- shift form ---------------- */
 
-  function openShiftModal(id) {
+  function openShiftModal(id, prefill) {
     const shift = id ? state.shifts.find((s) => s.id === id) : null;
     const last = state.shifts.slice().sort(sortShiftsDesc)[0];
     const defaults = shift || {
@@ -840,7 +1317,8 @@
       corrections: 0,
       otherExpenses: 0,
       slotId: '',
-      note: ''
+      note: '',
+      ...(prefill || {})
     };
     let manualTax = shift ? shift.taxOverride != null : false;
     const rate = num(state.settings.taxRate);
@@ -863,7 +1341,7 @@
             <label class="field"><span>Бонусы, ₽</span><input class="input" name="bonuses" type="number" inputmode="decimal" step="0.01" value="${num(defaults.bonuses)}"></label>
             <label class="field"><span>Чаевые, ₽</span><input class="input" name="tips" type="number" inputmode="decimal" step="0.01" value="${num(defaults.tips)}"></label>
             <label class="field"><span>Корректировки, ₽</span><input class="input" name="corrections" type="number" inputmode="decimal" step="0.01" value="${num(defaults.corrections)}"></label>
-            <label class="field"><span>Прочие расходы, ₽</span><input class="input" name="otherExpenses" type="number" inputmode="decimal" step="0.01" value="${num(defaults.otherExpenses)}"></label>
+            <label class="field"><span>Прочие расходы, ₽</span><input class="input" name="otherExpenses" type="number" inputmode="decimal" step="0.01" value="${num(defaults.otherExpenses)}"><span class="field-hint-warn" id="other-warn" hidden></span></label>
             <label class="field"><span>Налог, ₽ <button class="linkbtn" type="button" id="tax-auto">авто</button></span><input class="input" name="tax" type="number" inputmode="decimal" step="0.01" value="${round2(initialTax)}"></label>
             <label class="field"><span>ID слота</span><input class="input" name="slotId" type="text" value="${esc(defaults.slotId || '')}" placeholder="необязательно"></label>
             <label class="field"><span>Заметка</span><input class="input" name="note" type="text" value="${esc(defaults.note || '')}" placeholder="необязательно"></label>
@@ -913,6 +1391,14 @@
         <div class="fs-item"><span>Топливо</span><b>${fmtMoney(t.fuel, 2)}</b></div>
         <div class="fs-item"><span>Часы</span><b>${fmtHours(t.hours)} ч</b></div>
         <div class="fs-item"><span>₽ / час</span><b>${fmtMoney(t.perHour)}</b></div>`;
+      const warnEl = root.querySelector('#other-warn');
+      if (warnEl) {
+        const show = raw.otherExpenses > 0 && raw.km > 0;
+        warnEl.hidden = !show;
+        if (show) {
+          warnEl.textContent = `Топливо уже посчитано отдельно: ${fmtMoney(t.fuel, 2)}. Если ${fmtMoney(raw.otherExpenses, 2)} — это тоже бензин, расходы задвоятся.`;
+        }
+      }
     };
 
     form.addEventListener('input', (e) => {
@@ -1318,6 +1804,10 @@
         mergeImported(parsed);
         if (parsed.year && !state.shifts.length) state.settings.year = parsed.year;
       }
+      shiftFilter.year = String(state.settings.year || currentYear());
+      orderFilter.year = shiftFilter.year;
+      shiftFilter.month = 'all';
+      orderFilter.month = 'all';
       saveState();
       closeModal();
       render();
@@ -1494,6 +1984,10 @@
       });
       if (!ok) return;
       state = normalizeState(data);
+      shiftFilter.year = String(state.settings.year || currentYear());
+      orderFilter.year = shiftFilter.year;
+      shiftFilter.month = 'all';
+      orderFilter.month = 'all';
       saveState();
       render();
       toast('Резервная копия восстановлена');
@@ -1512,6 +2006,10 @@
     });
     if (!ok) return;
     state = defaultState();
+    shiftFilter.year = String(state.settings.year);
+    orderFilter.year = shiftFilter.year;
+    shiftFilter.month = 'all';
+    orderFilter.month = 'all';
     saveState();
     render();
     toast('Данные очищены');
@@ -1525,7 +2023,7 @@
         <p style="margin-top:0"><b>Финансы подработки</b> — учёт смен, километража и выплат для Яндекс Еды и Яндекс Доставки.</p>
         <p class="muted">Данные хранятся только в этом браузере (localStorage). Никакой сервер их не получает. Чтобы перенести данные на другое устройство, скачайте резервную копию JSON или Excel и импортируйте её там.</p>
         <p class="muted">Приложение работает офлайн после первого открытия. На iPhone добавьте его на экран «Домой» через Safari → «Поделиться».</p>
-        <p class="tiny muted">Версия 1.0</p>
+        <p class="tiny muted">Версия 1.1</p>
       </div>
       <div class="modal-footer"><div class="spacer"></div><button class="btn btn-primary" type="button" data-close>Понятно</button></div>`, {});
   }
@@ -1578,6 +2076,13 @@
     shiftTotals,
     saveState,
     showInstallHelp,
+    openOrderModal,
+    orderTotal,
+    startTimerAt: (iso, service) => {
+      state.timer = { startedAt: new Date(iso).toISOString(), service: service || 'Яндекс Еда' };
+      saveState();
+      render();
+    },
     render
   };
 
@@ -1586,6 +2091,14 @@
 
   $$('.navbtn').forEach((b) => {
     b.addEventListener('click', () => { location.hash = b.dataset.view; });
+  });
+
+  applyTheme();
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (themePref() === 'auto') {
+      applyTheme();
+      render();
+    }
   });
 
   if (!location.hash) history.replaceState(null, '', '#dashboard');
