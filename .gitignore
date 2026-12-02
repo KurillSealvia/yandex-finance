@@ -1,0 +1,9 @@
+# тестовые файлы и локальные артефакты
+_test_import.xlsx
+_mobile_test.html
+*.log
+
+# система
+Thumbs.db
+.DS_Store
+desktop.ini
