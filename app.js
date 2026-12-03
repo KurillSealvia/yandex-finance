@@ -388,15 +388,19 @@
 
   function render() {
     const hash = (location.hash || '#dashboard').replace('#', '');
-    const view = ['dashboard', 'shifts', 'orders', 'payouts', 'settings'].includes(hash) ? hash : 'dashboard';
+    const view = ['dashboard', 'analytics', 'shifts', 'orders', 'payouts', 'settings'].includes(hash) ? hash : 'dashboard';
     currentView = view;
-    $$('.navbtn').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+    const navView = view === 'analytics' ? 'dashboard' : view;
+    $$('.navbtn').forEach((b) => b.classList.toggle('active', b.dataset.view === navView));
     destroyCharts();
     stopTick();
     const root = document.getElementById('view');
     if (view === 'dashboard') {
       root.innerHTML = dashboardHTML();
       afterDashboard();
+    } else if (view === 'analytics') {
+      root.innerHTML = analyticsHTML();
+      afterAnalytics();
     } else if (view === 'shifts') {
       root.innerHTML = shiftsHTML();
       afterShifts();
@@ -410,20 +414,24 @@
       root.innerHTML = settingsHTML();
       afterSettings();
     }
-    renderTopBar();
+    renderTimerFloat();
     startTick();
-    window.scrollTo({ top: 0, behavior: 'auto' });
+    root.scrollTop = 0;
   }
 
-  function renderTopBar() {
-    const el = document.getElementById('top-actions');
+  function renderTimerFloat() {
+    const el = document.getElementById('timer-float');
     if (!el) return;
-    el.innerHTML = state.timer
-      ? `<button class="timer-pill" type="button" data-timer-go title="Смена идёт">
-           <span class="timer-dot"></span><span id="top-timer">00:00:00</span>
-         </button>`
-      : '';
-    el.querySelector('[data-timer-go]')?.addEventListener('click', () => { location.hash = '#dashboard'; });
+    if (state.timer && currentView !== 'dashboard') {
+      el.classList.add('show');
+      el.innerHTML = `<button class="timer-pill" type="button" data-timer-go title="Смена идёт — открыть таймер">
+        <span class="timer-dot"></span><span id="top-timer">${fmtDuration(timerElapsed())}</span>
+      </button>`;
+      el.querySelector('[data-timer-go]')?.addEventListener('click', () => { location.hash = '#dashboard'; });
+    } else {
+      el.classList.remove('show');
+      el.innerHTML = '';
+    }
   }
 
   /* ---------------- dashboard ---------------- */
@@ -453,15 +461,13 @@
     const hasData = all.length > 0;
 
     const kpis = `
-      <div class="kpi-grid">
-        <div class="kpi"><div class="kpi-label">На руки</div><div class="kpi-value green">${fmtMoney(t.net)}</div><div class="kpi-sub">${t.count} смен · ${fmtHours(t.hours)} ч</div></div>
-        <div class="kpi"><div class="kpi-label">Начислено</div><div class="kpi-value">${fmtMoney(t.accrued)}</div><div class="kpi-sub">до налога и расходов</div></div>
-        <div class="kpi"><div class="kpi-label">Расходы</div><div class="kpi-value red">${fmtMoney(t.expenses)}</div><div class="kpi-sub">топливо ${fmtMoney(t.fuel)} · прочее ${fmtMoney(t.other)}</div></div>
-        <div class="kpi"><div class="kpi-label">Налог</div><div class="kpi-value">${fmtMoney(t.tax)}</div><div class="kpi-sub">${fmtNum(state.settings.taxRate * 100, 0)}% от начисления</div></div>
-        <div class="kpi"><div class="kpi-label">₽ / час</div><div class="kpi-value gold">${fmtMoney(t.perHour)}</div><div class="kpi-sub">цель ${fmtMoney(state.settings.goalHour)}</div></div>
-        <div class="kpi"><div class="kpi-label">Заказов</div><div class="kpi-value">${fmtNum(t.orders, 0)}</div><div class="kpi-sub">${t.orders ? fmtMoney(t.perOrder) + ' / заказ' : 'пока нет'}</div></div>
-        <div class="kpi"><div class="kpi-label">Пробег</div><div class="kpi-value">${fmtNum(t.km, 1)} <span class="tiny muted">км</span></div><div class="kpi-sub">${t.km ? fmtMoney(t.perKm) + ' / км' : 'пока нет'}</div></div>
-        <div class="kpi"><div class="kpi-label">Средняя смена</div><div class="kpi-value">${fmtMoney(t.avgShift)}</div><div class="kpi-sub">${t.count ? fmtMoney(t.perHour) + ' в час' : '—'}</div></div>
+      <div class="kpi-grid compact">
+        <div class="kpi compact"><div class="kpi-label">Начислено</div><div class="kpi-value">${fmtMoney(t.accrued)}</div><div class="kpi-sub">до налога</div></div>
+        <div class="kpi compact"><div class="kpi-label">Расходы</div><div class="kpi-value red">${fmtMoney(t.expenses)}</div><div class="kpi-sub">топливо ${fmtMoney(t.fuel)}</div></div>
+        <div class="kpi compact"><div class="kpi-label">Налог</div><div class="kpi-value">${fmtMoney(t.tax)}</div><div class="kpi-sub">${fmtNum(state.settings.taxRate * 100, 0)}%</div></div>
+        <div class="kpi compact"><div class="kpi-label">₽ / час</div><div class="kpi-value gold">${fmtMoney(t.perHour)}</div><div class="kpi-sub">цель ${fmtMoney(state.settings.goalHour)}</div></div>
+        <div class="kpi compact"><div class="kpi-label">Заказов</div><div class="kpi-value">${fmtNum(t.orders, 0)}</div><div class="kpi-sub">${t.orders ? fmtMoney(t.perOrder) + ' / заказ' : 'пока нет'}</div></div>
+        <div class="kpi compact"><div class="kpi-label">Пробег</div><div class="kpi-value">${fmtNum(t.km, 1)} <span class="tiny muted">км</span></div><div class="kpi-sub">${t.km ? fmtMoney(t.perKm) + ' / км' : 'пока нет'}</div></div>
       </div>`;
 
     const goalMonthNet = (() => {
@@ -485,54 +491,18 @@
     const pct = (v, goal) => Math.max(0, Math.min(100, goal > 0 ? (v / goal) * 100 : 0));
 
     const goals = `
-      <section class="section">
-        <div class="section-head"><div class="section-title">Цели</div><div class="section-sub">${year}</div></div>
-        <div class="card progress-card">
-          <div class="progress-row"><div class="progress-name">Доход в час</div><div class="progress-val">${fmtMoney(t.perHour)} / ${fmtMoney(state.settings.goalHour)}</div><div class="progress-track"><div class="progress-fill ${t.perHour >= state.settings.goalHour ? 'green' : ''}" style="width:${pct(t.perHour, state.settings.goalHour)}%"></div></div></div>
-          <div class="progress-row"><div class="progress-name">Доход за месяц</div><div class="progress-val">${fmtMoney(goalMonthNet)} / ${fmtMoney(state.settings.goalMonth)}</div><div class="progress-track"><div class="progress-fill gold" style="width:${pct(goalMonthNet, state.settings.goalMonth)}%"></div></div></div>
-          <div class="progress-row"><div class="progress-name">Пробег за месяц</div><div class="progress-val">${fmtNum(goalMonthKm, 1)} / ${fmtNum(state.settings.goalKm, 0)} км</div><div class="progress-track"><div class="progress-fill" style="width:${pct(goalMonthKm, state.settings.goalKm)}%"></div></div></div>
-        </div>
-      </section>`;
+      <div class="card goals-compact">
+        <div class="goal-row"><span class="goal-name">Доход в час</span><span class="goal-val">${fmtMoney(t.perHour)} / ${fmtMoney(state.settings.goalHour)}</span><span class="goal-track"><span class="goal-fill ${t.perHour >= state.settings.goalHour ? 'green' : ''}" style="width:${pct(t.perHour, state.settings.goalHour)}%"></span></span></div>
+        <div class="goal-row"><span class="goal-name">Доход за месяц</span><span class="goal-val">${fmtMoney(goalMonthNet)} / ${fmtMoney(state.settings.goalMonth)}</span><span class="goal-track"><span class="goal-fill gold" style="width:${pct(goalMonthNet, state.settings.goalMonth)}%"></span></span></div>
+        <div class="goal-row"><span class="goal-name">Пробег за месяц</span><span class="goal-val">${fmtNum(goalMonthKm, 1)} / ${fmtNum(state.settings.goalKm, 0)} км</span><span class="goal-track"><span class="goal-fill" style="width:${pct(goalMonthKm, state.settings.goalKm)}%"></span></span></div>
+      </div>`;
 
-    const chartsHTML = hasData ? `
-      <section class="section">
-        <div class="section-head"><div class="section-title">Динамика</div><div class="section-sub">по месяцам</div></div>
-        <div class="card chart-card">
-          <div class="chart-head"><div class="chart-title">На руки по месяцам</div><div class="chart-note">₽</div></div>
-          <div class="chart-wrap"><canvas id="chart-net"></canvas></div>
-        </div>
-        <div class="card chart-card" style="margin-top:10px">
-          <div class="chart-head"><div class="chart-title">Доход в час</div><div class="chart-note">₽ / час</div></div>
-          <div class="chart-wrap"><canvas id="chart-hour"></canvas></div>
-        </div>
-      </section>` : '';
-
-    const serviceMap = new Map();
-    for (const s of all) {
-      if (!serviceMap.has(s.service)) serviceMap.set(s.service, []);
-      serviceMap.get(s.service).push(s);
-    }
-    const serviceRows = Array.from(serviceMap.entries())
-      .map(([name, arr]) => ({ name, ...shiftTotals(arr) }))
-      .sort((a, b) => b.net - a.net);
-
-    const servicesHTML = serviceRows.length ? `
-      <section class="section">
-        <div class="section-head"><div class="section-title">По сервисам</div><div class="section-sub">${year}</div></div>
-        <div class="card table-card">
-          <table class="table">
-            <thead><tr><th>Сервис</th><th class="num">Смен</th><th class="num">₽/час</th><th class="num">На руки</th></tr></thead>
-            <tbody>${serviceRows.map((r) => `<tr><td><span class="badge ${serviceClass(r.name)}">${esc(r.name)}</span></td><td class="num">${r.count}</td><td class="num">${fmtMoney(r.perHour)}</td><td class="num strong">${fmtMoney(r.net)}</td></tr>`).join('')}</tbody>
-          </table>
-        </div>
-      </section>` : '';
-
-    const recent = all.slice().sort(sortShiftsDesc).slice(0, 3);
-    const recentHTML = recent.length ? `
-      <section class="section">
-        <div class="section-head"><div class="section-title">Последние смены</div><button class="btn btn-ghost btn-sm" data-go="shifts">Все смены</button></div>
-        ${recent.map((s) => recentShiftHTML(s)).join('')}
-      </section>` : '';
+    const analyticsLink = `
+      <button class="card analytics-link" type="button" data-go="analytics">
+        <span class="analytics-ico" aria-hidden="true">📈</span>
+        <span class="analytics-text"><b>Аналитика</b><small>графики, сервисы, последние смены</small></span>
+        <span class="analytics-arrow" aria-hidden="true">›</span>
+      </button>`;
 
     const empty = !hasData ? `
       <section class="card empty" style="margin-top:14px">
@@ -546,30 +516,25 @@
       </section>` : '';
 
     return `
-      <section class="hero card">
+      <section class="hero card compact">
         <div class="hero-top">
           <div>
             <div class="hero-label">На руки за ${year}</div>
             <div class="hero-value">${fmtMoney(t.net)}</div>
-            <div class="hero-sub">${t.count} смен · ${fmtHours(t.hours)} ч · ${fmtNum(t.km, 1)} км · ${fmtNum(t.orders, 0)} заказов</div>
+            <div class="hero-sub">${t.count} смен · ${fmtHours(t.hours)} ч · ${fmtNum(t.km, 1)} км</div>
           </div>
-          <select id="year-select" class="select dark" style="width:auto;min-width:110px" aria-label="Год">
+          <select id="year-select" class="select dark" style="width:auto;min-width:96px" aria-label="Год">
             ${years.map((y) => `<option value="${y}" ${y === year ? 'selected' : ''}>${y}</option>`).join('')}
           </select>
         </div>
         <div class="hero-actions">
           <button class="btn btn-gold" data-add-shift>＋ Смена</button>
-          <button class="btn btn-ghost" style="color:#fff;border-color:rgba(255,255,255,.25);background:rgba(255,255,255,.08)" data-import>Импорт Excel</button>
-          <button class="btn btn-ghost" style="color:#fff;border-color:rgba(255,255,255,.25);background:rgba(255,255,255,.08)" data-go="payouts">Выплаты</button>
+          <button class="btn btn-ghost hero-ghost" data-go="analytics">Аналитика</button>
+          <button class="btn btn-ghost hero-ghost" data-import>Excel</button>
         </div>
       </section>
       ${timerHTML()}
-      ${kpis}
-      ${goals}
-      ${empty}
-      ${chartsHTML}
-      ${servicesHTML}
-      ${recentHTML}
+      ${hasData ? kpis + goals + analyticsLink : empty}
     `;
   }
 
@@ -601,71 +566,155 @@
     $$('[data-timer-start]').forEach((b) => b.addEventListener('click', openTimerStart));
     $$('[data-timer-stop]').forEach((b) => b.addEventListener('click', stopTimer));
     $$('[data-timer-cancel]').forEach((b) => b.addEventListener('click', cancelTimer));
+  }
 
+  function analyticsHTML() {
     const year = String(state.settings.year || currentYear());
     const all = state.shifts.filter((s) => String(s.date).startsWith(year));
-    if (!all.length) return;
+    const t = shiftTotals(all);
+    const years = yearsList();
+    const hasData = all.length > 0;
+
+    const serviceMap = new Map();
+    for (const s of all) {
+      if (!serviceMap.has(s.service)) serviceMap.set(s.service, []);
+      serviceMap.get(s.service).push(s);
+    }
+    const serviceRows = Array.from(serviceMap.entries())
+      .map(([name, arr]) => ({ name, ...shiftTotals(arr) }))
+      .sort((a, b) => b.net - a.net);
+
+    const servicesHTML = serviceRows.length ? `
+      <section class="section">
+        <div class="section-head"><div class="section-title">По сервисам</div><div class="section-sub">${year}</div></div>
+        <div class="card table-card">
+          <table class="table">
+            <thead><tr><th>Сервис</th><th class="num">Смен</th><th class="num">₽/час</th><th class="num">На руки</th></tr></thead>
+            <tbody>${serviceRows.map((r) => `<tr><td><span class="badge ${serviceClass(r.name)}">${esc(r.name)}</span></td><td class="num">${r.count}</td><td class="num">${fmtMoney(r.perHour)}</td><td class="num strong">${fmtMoney(r.net)}</td></tr>`).join('')}</tbody>
+          </table>
+        </div>
+      </section>` : '';
+
+    const recent = all.slice().sort(sortShiftsDesc).slice(0, 10);
+    const recentHTML = recent.length ? `
+      <section class="section">
+        <div class="section-head"><div class="section-title">Последние смены</div><button class="btn btn-ghost btn-sm" data-go="shifts">Все смены</button></div>
+        ${recent.map((s) => recentShiftHTML(s)).join('')}
+      </section>` : '';
+
+    return `
+      <div class="analytics-top">
+        <button class="btn btn-ghost btn-sm backbtn" type="button" data-go="dashboard">‹ Дашборд</button>
+        <select id="year-select" class="select" style="width:auto;min-width:96px" aria-label="Год">
+          ${years.map((y) => `<option value="${y}" ${y === year ? 'selected' : ''}>${y}</option>`).join('')}
+        </select>
+      </div>
+      <div class="section-head" style="margin-top:2px">
+        <div><div class="section-title">Аналитика</div><div class="section-sub">${t.count} смен · ${fmtHours(t.hours)} ч · ${fmtMoney(t.net)} на руки</div></div>
+      </div>
+      ${hasData ? `
+        <section class="section">
+          <div class="card chart-card">
+            <div class="chart-head"><div class="chart-title">На руки по месяцам</div><div class="chart-note">₽</div></div>
+            <div class="chart-wrap"><canvas id="chart-net"></canvas></div>
+          </div>
+          <div class="card chart-card" style="margin-top:10px">
+            <div class="chart-head"><div class="chart-title">Доход в час</div><div class="chart-note">₽ / час</div></div>
+            <div class="chart-wrap"><canvas id="chart-hour"></canvas></div>
+          </div>
+        </section>
+        ${servicesHTML}
+        ${recentHTML}` : `
+        <section class="card empty" style="margin-top:14px">
+          <div class="emoji">📈</div>
+          <h3>Нет данных за ${year}</h3>
+          <p>Добавьте смену или импортируйте Excel — графики появятся автоматически.</p>
+          <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+            <button class="btn btn-primary" data-add-shift>Добавить смену</button>
+            <button class="btn btn-ghost" data-import>Импортировать Excel</button>
+          </div>
+        </section>`}
+    `;
+  }
+
+  function afterAnalytics() {
+    const yearSel = document.getElementById('year-select');
+    if (yearSel) {
+      yearSel.addEventListener('change', () => {
+        state.settings.year = Number(yearSel.value);
+        saveState();
+        render();
+      });
+    }
+    $$('[data-go]').forEach((b) => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
+    $$('[data-add-shift]').forEach((b) => b.addEventListener('click', () => openShiftModal()));
+    $$('[data-import]').forEach((b) => b.addEventListener('click', () => pickFile('.xlsx,.xls', importExcel)));
+    $$('[data-edit]').forEach((el) => el.addEventListener('click', () => openShiftModal(el.dataset.edit)));
+    initCharts(String(state.settings.year || currentYear()));
+  }
+
+  function initCharts(year) {
+    const all = state.shifts.filter((s) => String(s.date).startsWith(year));
+    if (!all.length || !window.Chart) return;
     const series = monthlySeries(all, year);
 
-    if (window.Chart) {
-      Chart.defaults.font.family = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
-      Chart.defaults.color = cssVar('--muted') || '#6b7a99';
+    Chart.defaults.font.family = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+    Chart.defaults.color = cssVar('--muted') || '#6b7a99';
 
-      const netCtx = document.getElementById('chart-net');
-      if (netCtx) {
-        charts.net = new Chart(netCtx, {
-          type: 'bar',
-          data: {
-            labels: series.map((m) => MONTHS_SHORT[m.name ? MONTHS.indexOf(m.name) : 0]),
-            datasets: [{
-              data: series.map((m) => (m.count ? m.net : null)),
-              backgroundColor: series.map((m) => (m.count ? '#2f5597' : 'rgba(47,85,151,.15)')),
-              borderRadius: 7,
-              maxBarThickness: 34
-            }]
+    const netCtx = document.getElementById('chart-net');
+    if (netCtx) {
+      charts.net = new Chart(netCtx, {
+        type: 'bar',
+        data: {
+          labels: series.map((m) => MONTHS_SHORT[m.name ? MONTHS.indexOf(m.name) : 0]),
+          datasets: [{
+            data: series.map((m) => (m.count ? m.net : null)),
+            backgroundColor: series.map((m) => (m.count ? '#2f5597' : 'rgba(47,85,151,.15)')),
+            borderRadius: 7,
+            maxBarThickness: 34
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: { callbacks: { label: (ctx) => (ctx.raw == null ? 'нет смен' : fmtMoney(ctx.raw, 2)) } }
           },
-          options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-              legend: { display: false },
-              tooltip: { callbacks: { label: (ctx) => (ctx.raw == null ? 'нет смен' : fmtMoney(ctx.raw, 2)) } }
-            },
-            scales: {
-              x: { grid: { display: false }, ticks: { font: { size: 10 } } },
-              y: { beginAtZero: true, grid: { color: cssVar('--chart-grid') || '#eef2f8' }, ticks: { font: { size: 10 }, callback: (v) => (v >= 1000 ? Math.round(v / 1000) + ' тыс.' : v) } }
-            }
+          scales: {
+            x: { grid: { display: false }, ticks: { font: { size: 10 } } },
+            y: { beginAtZero: true, grid: { color: cssVar('--chart-grid') || '#eef2f8' }, ticks: { font: { size: 10 }, callback: (v) => (v >= 1000 ? Math.round(v / 1000) + ' тыс.' : v) } }
           }
-        });
-      }
+        }
+      });
+    }
 
-      const hourCtx = document.getElementById('chart-hour');
-      if (hourCtx) {
-        charts.hour = new Chart(hourCtx, {
-          type: 'bar',
-          data: {
-            labels: series.map((m) => MONTHS_SHORT[m.name ? MONTHS.indexOf(m.name) : 0]),
-            datasets: [{
-              data: series.map((m) => (m.count ? round2(m.perHour) : null)),
-              backgroundColor: series.map((m) => (m.count ? '#ffc000' : 'rgba(255,192,0,.18)')),
-              borderRadius: 7,
-              maxBarThickness: 34
-            }]
+    const hourCtx = document.getElementById('chart-hour');
+    if (hourCtx) {
+      charts.hour = new Chart(hourCtx, {
+        type: 'bar',
+        data: {
+          labels: series.map((m) => MONTHS_SHORT[m.name ? MONTHS.indexOf(m.name) : 0]),
+          datasets: [{
+            data: series.map((m) => (m.count ? round2(m.perHour) : null)),
+            backgroundColor: series.map((m) => (m.count ? '#ffc000' : 'rgba(255,192,0,.18)')),
+            borderRadius: 7,
+            maxBarThickness: 34
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: { callbacks: { label: (ctx) => (ctx.raw == null ? 'нет смен' : fmtMoney(ctx.raw, 0) + ' / час') } }
           },
-          options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-              legend: { display: false },
-              tooltip: { callbacks: { label: (ctx) => (ctx.raw == null ? 'нет смен' : fmtMoney(ctx.raw, 0) + ' / час') } }
-            },
-            scales: {
-              x: { grid: { display: false }, ticks: { font: { size: 10 } } },
-              y: { beginAtZero: true, grid: { color: cssVar('--chart-grid') || '#eef2f8' }, ticks: { font: { size: 10 }, callback: (v) => (v >= 1000 ? Math.round(v / 1000) + ' тыс.' : v) } }
-            }
+          scales: {
+            x: { grid: { display: false }, ticks: { font: { size: 10 } } },
+            y: { beginAtZero: true, grid: { color: cssVar('--chart-grid') || '#eef2f8' }, ticks: { font: { size: 10 }, callback: (v) => (v >= 1000 ? Math.round(v / 1000) + ' тыс.' : v) } }
           }
-        });
-      }
+        }
+      });
     }
   }
 
@@ -1212,7 +1261,7 @@
           <button class="btn btn-ghost" type="button" id="about-app">ℹ️ О приложении</button>
         </div>
         ${isIOS && !standalone ? `<p class="settings-note mt12">На iPhone: откройте сайт в Safari → «Поделиться» → «На экран Домой».</p>` : ''}
-        <p class="settings-note mt12">Версия 1.1 · офлайн-режим · без сервера</p>
+        <p class="settings-note mt12">Версия 1.2 · офлайн-режим · без сервера</p>
       </div>`;
   }
 
@@ -2023,7 +2072,7 @@
         <p style="margin-top:0"><b>Финансы подработки</b> — учёт смен, километража и выплат для Яндекс Еды и Яндекс Доставки.</p>
         <p class="muted">Данные хранятся только в этом браузере (localStorage). Никакой сервер их не получает. Чтобы перенести данные на другое устройство, скачайте резервную копию JSON или Excel и импортируйте её там.</p>
         <p class="muted">Приложение работает офлайн после первого открытия. На iPhone добавьте его на экран «Домой» через Safari → «Поделиться».</p>
-        <p class="tiny muted">Версия 1.1</p>
+        <p class="tiny muted">Версия 1.2</p>
       </div>
       <div class="modal-footer"><div class="spacer"></div><button class="btn btn-primary" type="button" data-close>Понятно</button></div>`, {});
   }
