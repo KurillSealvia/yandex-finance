@@ -7,6 +7,15 @@
   const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
   const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
   const SERVICES = ['Яндекс Еда', 'Яндекс Доставка', 'Оба', 'Другое'];
+  const SHIFT_COLORS = [
+    { name: 'Жёлтый', value: '#FFCC00' },
+    { name: 'Белый', value: '#F2F5FA' },
+    { name: 'Чёрный', value: '#23262E' },
+    { name: 'Красный', value: '#E5484D' },
+    { name: 'Синий', value: '#3B82F6' },
+    { name: 'Зелёный', value: '#22A06B' },
+    { name: 'Серый', value: '#9AA5B8' }
+  ];
   const METHODS = ['Карта', 'Счёт', 'Наличные', 'Другое'];
   const TYPES = ['Выплата', 'Возврат', 'Удержание'];
   const STATUSES = ['Получено', 'Ожидается'];
@@ -153,6 +162,8 @@
         goalHour: 700,
         goalMonth: 40000,
         goalKm: 1000,
+        shiftButtonIcon: 'arrow',
+        shiftButtonColor: '#FFCC00',
         year: currentYear()
       },
       shifts: [],
@@ -294,31 +305,78 @@
     tickHandle = null;
   }
 
-  function timerHTML() {
+  function shiftIconMode() {
+    return state.settings.shiftButtonIcon === 'car' ? 'car' : 'arrow';
+  }
+  function shiftIconColor() {
+    const c = String(state.settings.shiftButtonColor || '#FFCC00');
+    return /^#[0-9a-f]{6}$/i.test(c) ? c : '#FFCC00';
+  }
+  function shiftButtonIconHTML() {
+    if (shiftIconMode() === 'car') {
+      return `<svg viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M10 3h12c1.5 0 2.7 1 3 2.4l1.3 7.2v11.6c0 1.1-.9 2-2 2h-2c-1.1 0-2-.9-2-2v-1h-6.6v1c0 1.1-.9 2-2 2H8.7c-1.1 0-2-.9-2-2V12.6l1.3-7.2C8.3 4 9.5 3 11 3Z" fill="${shiftIconColor()}" stroke="rgba(15,27,51,.55)" stroke-width="1.1" stroke-linejoin="round"/>
+        <rect x="5.3" y="11.4" width="2.1" height="5.2" rx="1" fill="#23262E"/>
+        <rect x="24.6" y="11.4" width="2.1" height="5.2" rx="1" fill="#23262E"/>
+        <rect x="5.3" y="20.4" width="2.1" height="5.2" rx="1" fill="#23262E"/>
+        <rect x="24.6" y="20.4" width="2.1" height="5.2" rx="1" fill="#23262E"/>
+        <path d="M9.6 8.2h12.8l1.1 5.6H8.5l1.1-5.6Z" fill="rgba(15,27,51,.48)"/>
+        <path d="M9.2 20.2h13.6l.9 5H8.3l.9-5Z" fill="rgba(15,27,51,.26)"/>
+        <rect x="11" y="4.3" width="3" height="1.5" rx=".7" fill="#fff6c9"/>
+        <rect x="18" y="4.3" width="3" height="1.5" rx=".7" fill="#fff6c9"/>
+        <rect x="11.4" y="26.3" width="3" height="1.4" rx=".7" fill="#b3262b"/>
+        <rect x="17.6" y="26.3" width="3" height="1.4" rx=".7" fill="#b3262b"/>
+      </svg>`;
+    }
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M12 6l6 6-6 6"/></svg>`;
+  }
+
+  function shiftDockHTML() {
     const t = state.timer;
     if (!t) {
-      return `<section class="card timer-card" id="timer-card">
-        <div class="timer-main">
-          <div class="timer-top"><span class="timer-label">Таймер смены</span></div>
-          <div class="timer-sub">Нажмите «Старт» в начале смены — при остановке форма заполнится сама</div>
+      return `<div class="dock-info">
+          <div class="dock-title">Начать смену</div>
+          <div class="dock-sub">Таймер идёт, даже если закрыть приложение</div>
         </div>
-        <div class="timer-actions">
-          <button class="btn btn-gold btn-sm" type="button" data-timer-start>▶ Старт</button>
-        </div>
-      </section>`;
+        <button class="dock-btn ${shiftIconMode()}" type="button" data-timer-start aria-label="Начать смену">
+          ${shiftButtonIconHTML()}
+        </button>`;
     }
     const started = new Date(t.startedAt);
-    return `<section class="card timer-card running" id="timer-card">
-      <div class="timer-main">
-        <div class="timer-top"><span class="timer-dot"></span><span class="timer-label">Смена идёт</span></div>
-        <div class="timer-clock" id="timer-clock">${fmtDuration(timerElapsed())}</div>
-        <div class="timer-sub">${esc(t.service)} · начало в ${dateToHM(started)}</div>
+    return `<div class="dock-info">
+        <div class="dock-title"><span class="timer-dot"></span>Смена идёт</div>
+        <div class="dock-sub">${esc(t.service)} · начало в ${dateToHM(started)}</div>
+        <div class="dock-clock" id="timer-clock">${fmtDuration(timerElapsed())}</div>
       </div>
-      <div class="timer-actions">
-        <button class="btn btn-primary btn-sm" type="button" data-timer-stop>Стоп</button>
-        <button class="icon-btn small danger" type="button" data-timer-cancel title="Отменить таймер">✕</button>
+      <button class="dock-cancel" type="button" data-timer-cancel title="Отменить таймер" aria-label="Отменить таймер">✕</button>
+      <button class="dock-btn stop" type="button" data-timer-stop aria-label="Завершить смену">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.5" fill="currentColor"/></svg>
+      </button>`;
+  }
+
+  function shiftDockPreviewHTML() {
+    return `<div class="shift-dock static">
+      <div class="dock-info">
+        <div class="dock-title">Начать смену</div>
+        <div class="dock-sub">${shiftIconMode() === 'car' ? 'машинка в выбранном цвете' : 'классическая стрелка'}</div>
       </div>
-    </section>`;
+      <span class="dock-btn ${shiftIconMode()}" aria-hidden="true">${shiftButtonIconHTML()}</span>
+    </div>`;
+  }
+
+  function renderShiftDock() {
+    const el = document.getElementById('shift-dock');
+    if (!el) return;
+    if (currentView !== 'dashboard') {
+      el.hidden = true;
+      el.innerHTML = '';
+      return;
+    }
+    el.hidden = false;
+    el.innerHTML = shiftDockHTML();
+    $$('[data-timer-start]', el).forEach((b) => b.addEventListener('click', openTimerStart));
+    $$('[data-timer-stop]', el).forEach((b) => b.addEventListener('click', stopTimer));
+    $$('[data-timer-cancel]', el).forEach((b) => b.addEventListener('click', cancelTimer));
   }
 
   function openTimerStart() {
@@ -414,6 +472,7 @@
       root.innerHTML = settingsHTML();
       afterSettings();
     }
+    renderShiftDock();
     renderTimerFloat();
     startTick();
     root.scrollTop = 0;
@@ -533,7 +592,6 @@
           <button class="btn btn-ghost hero-ghost" data-import>Excel</button>
         </div>
       </section>
-      ${timerHTML()}
       ${hasData ? kpis + goals + analyticsLink : empty}
     `;
   }
@@ -1215,6 +1273,28 @@
         </div>
       </div>
 
+      <div class="card settings-group">
+        <h3>Кнопка начала смены</h3>
+        <p class="desc">Большая кнопка внизу дашборда. Оставьте стрелку или выберите машинку и её цвет — как в Яндекс Картах.</p>
+        <div class="segmented two" id="shift-icon-seg" role="group" aria-label="Иконка кнопки">
+          <button type="button" data-shift-icon="arrow" aria-pressed="${shiftIconMode() === 'arrow'}" class="${shiftIconMode() === 'arrow' ? 'active' : ''}">➜ Стрелка</button>
+          <button type="button" data-shift-icon="car" aria-pressed="${shiftIconMode() === 'car'}" class="${shiftIconMode() === 'car' ? 'active' : ''}">🚗 Машинка</button>
+        </div>
+        <div id="shift-color-wrap" ${shiftIconMode() === 'car' ? '' : 'hidden'}>
+          <div class="car-colors-label">Цвет машинки</div>
+          <div class="car-colors" id="car-colors">
+            ${SHIFT_COLORS.map((c) => {
+              const on = shiftIconColor().toUpperCase() === c.value.toUpperCase();
+              return `<button type="button" class="car-swatch${on ? ' selected' : ''}" style="--sw:${c.value}" data-shift-color="${c.value}" title="${c.name}" aria-label="${c.name}" aria-pressed="${on}"></button>`;
+            }).join('')}
+            <label class="car-swatch custom" title="Свой цвет">
+              <input type="color" id="shift-color-input" value="${shiftIconColor()}" aria-label="Свой цвет">
+            </label>
+          </div>
+        </div>
+        <div id="dock-preview">${shiftDockPreviewHTML()}</div>
+      </div>
+
       <form id="settings-form">
         <div class="card settings-group">
           <h3>Налог и топливо</h3>
@@ -1261,8 +1341,29 @@
           <button class="btn btn-ghost" type="button" id="about-app">ℹ️ О приложении</button>
         </div>
         ${isIOS && !standalone ? `<p class="settings-note mt12">На iPhone: откройте сайт в Safari → «Поделиться» → «На экран Домой».</p>` : ''}
-        <p class="settings-note mt12">Версия 1.2 · офлайн-режим · без сервера</p>
+        <p class="settings-note mt12">Версия 1.3 · офлайн-режим · без сервера</p>
       </div>`;
+  }
+
+  function syncShiftIconUI() {
+    const mode = shiftIconMode();
+    $$('[data-shift-icon]').forEach((b) => {
+      const on = b.dataset.shiftIcon === mode;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    const wrap = document.getElementById('shift-color-wrap');
+    if (wrap) wrap.hidden = mode !== 'car';
+    const color = shiftIconColor().toUpperCase();
+    $$('[data-shift-color]').forEach((b) => {
+      const on = String(b.dataset.shiftColor).toUpperCase() === color;
+      b.classList.toggle('selected', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    const input = document.getElementById('shift-color-input');
+    if (input) input.value = shiftIconColor();
+    const preview = document.getElementById('dock-preview');
+    if (preview) preview.innerHTML = shiftDockPreviewHTML();
   }
 
   function afterSettings() {
@@ -1289,6 +1390,28 @@
     document.getElementById('install-app')?.addEventListener('click', installApp);
     document.getElementById('about-app')?.addEventListener('click', showAbout);
     $$('[data-theme-pref]').forEach((b) => b.addEventListener('click', () => setThemePref(b.dataset.themePref)));
+
+    document.getElementById('shift-icon-seg')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-shift-icon]');
+      if (!btn) return;
+      state.settings.shiftButtonIcon = btn.dataset.shiftIcon === 'car' ? 'car' : 'arrow';
+      saveState();
+      syncShiftIconUI();
+    });
+    document.getElementById('car-colors')?.addEventListener('click', (e) => {
+      const sw = e.target.closest('[data-shift-color]');
+      if (!sw) return;
+      state.settings.shiftButtonColor = sw.dataset.shiftColor;
+      saveState();
+      syncShiftIconUI();
+    });
+    document.getElementById('shift-color-input')?.addEventListener('input', (e) => {
+      const v = e.target.value;
+      if (!/^#[0-9a-f]{6}$/i.test(v)) return;
+      state.settings.shiftButtonColor = v.toUpperCase();
+      saveState();
+      syncShiftIconUI();
+    });
   }
 
   /* ---------------- modals ---------------- */
@@ -2072,7 +2195,7 @@
         <p style="margin-top:0"><b>Финансы подработки</b> — учёт смен, километража и выплат для Яндекс Еды и Яндекс Доставки.</p>
         <p class="muted">Данные хранятся только в этом браузере (localStorage). Никакой сервер их не получает. Чтобы перенести данные на другое устройство, скачайте резервную копию JSON или Excel и импортируйте её там.</p>
         <p class="muted">Приложение работает офлайн после первого открытия. На iPhone добавьте его на экран «Домой» через Safari → «Поделиться».</p>
-        <p class="tiny muted">Версия 1.2</p>
+        <p class="tiny muted">Версия 1.3</p>
       </div>
       <div class="modal-footer"><div class="spacer"></div><button class="btn btn-primary" type="button" data-close>Понятно</button></div>`, {});
   }

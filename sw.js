@@ -1,5 +1,5 @@
 /* Офлайн-кеш приложения. Версию меняем при обновлении файлов. */
-const CACHE = 'yandex-finance-v3';
+const CACHE = 'yandex-finance-v4';
 const ASSETS = [
   './',
   './index.html',
